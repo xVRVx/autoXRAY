@@ -250,8 +250,3 @@ bash -c "$(curl -L https://raw.githubusercontent.com/xVRVx/autoXRAY/main/caddyBr
 ---
 
 Скрипты будут дорабатываться до актуального состояния.
-
-**Поддержать автора.**
-
-USDT TRC20: TGSCTXBHXZLiJneTskmCY3TCezQnJ1wNEp
-
