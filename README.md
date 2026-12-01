@@ -54,12 +54,12 @@ bash -c "$(curl -L https://raw.githubusercontent.com/xVRVx/autoXRAY/main/autoXRA
 
 | Провайдер | Локации | Цена | Комментарий |
 |:--|:--|:--|:--|
-| [XorekCloud](https://xorek.cloud/?from=28522) | DE / NL | от 149 ₽ | Оплата рублями |
 | [netgrid](https://netgrid.host/ru?from=5893) | DE / NL / CZ / PL / USA и др. | от 3 € | Большой выбор локаций |
-| [hostoff](https://hostoff.net/vps?ref=CODE197DF457) | DE / NL / PL | от 5 € | Хороший канал |
-| [notbad](https://my.notbad.cloud/?from=188) | DE / NL | от 4 $ | Оплата рублями, хороший курс и канал |
+| [hostoff](https://hostoff.net/vps?ref=CODE197DF457) | DE / NL / PL | от 5 € | Хороший канал, есть почасовая оплата |
+| [notbad](https://my.notbad.cloud/?from=188) | DE / NL / RU | от 4 $ | Оплата рублями, хороший курс и канал |
 | [senko.digital](https://senko.digital/?ref=47670) | DE / NL / FI | от 2 € | DNS-хостинг + домены, оплата СБП |
 | [serv.host](https://serv.host/?from=44424) | RU / DE / NL / FI и др. | от 360 ₽/мес | — |
+| [XorekCloud](https://xorek.cloud/?from=28522) | DE / NL | от 149 ₽ | Оплата рублями |
 
 > [!TIP]
 > Если брать **NL-локацию**, есть шанс «урвать» VPS без рекламы на YouTube.
