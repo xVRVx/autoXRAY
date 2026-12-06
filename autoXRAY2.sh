@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 166 ${NC}"
+echo -e "${GRN}Версия: 167 ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -27,6 +27,7 @@ fi
 
 WEB_PATH="/var/www/$DOMAIN"
 UPDATE_MODE=false
+OLD_SUBPAGE=""
 OLD_SUB_JSON=""
 
 if [ -d "$WEB_PATH" ]; then
@@ -42,8 +43,8 @@ fi
 
 if [ -n "$OLD_SUB_JSON" ]; then
     echo -e "\n${YEL}Найдена прошлая установка ($OLD_SUB_JSON).${NC}"
-    echo "1) Обновить (сохранить текущие ключи, ссылки и fingerprint) [по умолчанию]"
-    echo "2) Переустановить (создать новые ключи, ссылки и настройки)"
+    echo "1) Обновить (сохранить ссылку на подписку, перегенерировать ключи и конфиги) [по умолчанию]"
+    echo "2) Переустановить (создать новую ссылку на подписку и новые ключи)"
     read -p "Желаете обновить или переустановить? [1/2] (по умолчанию 1 - обновить): " install_choice
     case "$install_choice" in
         2|[Rr]|[Rr]einstall|[Пп]ереустановить)
@@ -52,7 +53,8 @@ if [ -n "$OLD_SUB_JSON" ]; then
             ;;
         *)
             UPDATE_MODE=true
-            echo -e "${GRN}Выбрано обновление.${NC}"
+            OLD_SUBPAGE=$(basename "$OLD_SUB_JSON" .json)
+            echo -e "${GRN}Выбрано обновление (путь подписки сохранён: $OLD_SUBPAGE).${NC}"
             ;;
     esac
 fi
@@ -199,54 +201,23 @@ if [ "$LOCAL_IP" != "$DNS_IP" ]; then
     echo -e "${YEL}Продолжение выполнения скрипта...${NC}"
 fi
 
-# === ИЗВЛЕЧЕНИЕ ПАРАМЕТРОВ ПРОШЛОЙ УСТАНОВКИ (ЕСЛИ РЕЖИМ ОБНОВЛЕНИЯ) ===
-OLD_UUID=""
-OLD_HY2_AUTH=""
-OLD_XHTTP_PATH=""
-OLD_SUBPAGE=""
-OLD_FP=""
-OLD_SOCKS_USER=""
-OLD_SOCKS_PASS=""
-
-if [ "$UPDATE_MODE" = true ]; then
-    OLD_SUBPAGE=$(basename "$OLD_SUB_JSON" .json)
-    OLD_FP=$(jq -r '.[0].outbounds[0].streamSettings.tlsSettings.fingerprint // empty' "$OLD_SUB_JSON" 2>/dev/null)
-
-    if [ -f /usr/local/etc/xray/config.json ]; then
-        OLD_UUID=$(jq -r '(.inbounds[] | select(.tag=="vsRAWtlsVISION") | .settings.clients[0].id) // empty' /usr/local/etc/xray/config.json 2>/dev/null)
-        OLD_HY2_AUTH=$(jq -r '(.inbounds[] | select(.tag=="Hysteria2") | .settings.clients[0].auth) // empty' /usr/local/etc/xray/config.json 2>/dev/null)
-        OLD_XHTTP_PATH=$(jq -r '(.inbounds[] | select(.tag=="vsXHTTPtls") | .streamSettings.xhttpSettings.path) // empty' /usr/local/etc/xray/config.json 2>/dev/null | sed 's|^/||')
-        OLD_SOCKS_USER=$(jq -r '(.inbounds[] | select(.tag=="socks5") | .settings.accounts[0].user) // empty' /usr/local/etc/xray/config.json 2>/dev/null)
-        OLD_SOCKS_PASS=$(jq -r '(.inbounds[] | select(.tag=="socks5") | .settings.accounts[0].pass) // empty' /usr/local/etc/xray/config.json 2>/dev/null)
-    fi
-
-    [ -z "$OLD_UUID" ] && OLD_UUID=$(jq -r '.[0].outbounds[0].settings.vnext[0].users[0].id // empty' "$OLD_SUB_JSON" 2>/dev/null)
-    [ -z "$OLD_HY2_AUTH" ] && OLD_HY2_AUTH=$(jq -r '(.[] | .outbounds[0] | select(.protocol=="hysteria") | .streamSettings.hysteriaSettings.auth) // empty' "$OLD_SUB_JSON" 2>/dev/null)
-    [ -z "$OLD_XHTTP_PATH" ] && OLD_XHTTP_PATH=$(jq -r '(.[] | .outbounds[0] | select(.streamSettings.network=="xhttp") | .streamSettings.xhttpSettings.path) // empty' "$OLD_SUB_JSON" 2>/dev/null | sed 's|^/||')
-fi
-
 # === ВОПРОСЫ ПОЛЬЗОВАТЕЛЮ ===
-if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_FP" ]; then
-    fpBro="$OLD_FP"
-    echo -e "\n${GRN}✅ Режим обновления: сохранён прежний TLS fingerprint ($fpBro)${NC}"
-else
-    echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
-    echo "1) chrome    3) safari   5) android   7) 360"
-    echo "2) firefox   4) ios      6) edge      8) qq"
-    read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
+echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
+echo "1) chrome    3) safari   5) android   7) 360"
+echo "2) firefox   4) ios      6) edge      8) qq"
+read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
 
-    case $fp_choice in
-        1) fpBro="chrome" ;;
-        2) fpBro="firefox" ;;
-        3) fpBro="safari" ;;
-        4) fpBro="ios" ;;
-        5) fpBro="android" ;;
-        6) fpBro="edge" ;;
-        7) fpBro="360" ;;
-        8) fpBro="qq" ;;
-        *) fpBro="firefox" ;;
-    esac
-fi
+case $fp_choice in
+    1) fpBro="chrome" ;;
+    2) fpBro="firefox" ;;
+    3) fpBro="safari" ;;
+    4) fpBro="ios" ;;
+    5) fpBro="android" ;;
+    6) fpBro="edge" ;;
+    7) fpBro="360" ;;
+    8) fpBro="qq" ;;
+    *) fpBro="firefox" ;;
+esac
 # ============================
 
 # Создание директории сайта и очистка старых файлов
@@ -383,11 +354,7 @@ chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem
 echo -e "${GRN}✅ Сертификат успешно настроен и применен!${NC}"
 # ========================================== #
 
-if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_XHTTP_PATH" ]; then
-    path_xhttp="$OLD_XHTTP_PATH"
-else
-    path_xhttp=$(openssl rand -base64 15 | tr -dc 'a-z0-9' | head -c 6)
-fi
+path_xhttp=$(openssl rand -base64 15 | tr -dc 'a-z0-9' | head -c 6)
 
 if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_SUBPAGE" ]; then
     path_subpage="$OLD_SUBPAGE"
@@ -513,26 +480,12 @@ echo -e "${GRN}✅ Конфигурация nginx обновлена.${NC}"
 
 SCRIPT_DIR=/usr/local/etc/xray
 
-# Генерируем или сохраняем ключи и переменные
-if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_UUID" ]; then
-    xray_uuid_vrv="$OLD_UUID"
-else
-    xray_uuid_vrv=$(xray uuid)
-fi
+# Генерируем ключи и переменные
+xray_uuid_vrv=$(xray uuid)
+xray_shortIds_vrv=$(openssl rand -hex 8)
 
-if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_HY2_AUTH" ]; then
-    xray_shortIds_vrv="$OLD_HY2_AUTH"
-else
-    xray_shortIds_vrv=$(openssl rand -hex 8)
-fi
-
-if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_SOCKS_USER" ] && [ -n "$OLD_SOCKS_PASS" ]; then
-    socksUser="$OLD_SOCKS_USER"
-    socksPasw="$OLD_SOCKS_PASS"
-else
-    socksUser=$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 6)
-    socksPasw=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 16)
-fi
+socksUser=$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 6)
+socksPasw=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 16)
 
 # Экспортируем переменные для envsubst
 export xray_uuid_vrv xray_shortIds_vrv DOMAIN path_subpage path_xhttp WEB_PATH socksUser socksPasw fpBro
