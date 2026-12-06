@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 165-Bridge ${NC}"
+echo -e "${GRN}Версия: 166-Bridge ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -33,6 +33,38 @@ if [ ${#VLESS_URLS[@]} -eq 0 ]; then
     exit 1
 fi
 
+WEB_PATH="/var/www/$DOMAIN"
+UPDATE_MODE=false
+OLD_SUB_JSON=""
+
+if [ -d "$WEB_PATH" ]; then
+    for f in "$WEB_PATH"/*.json; do
+        [ -f "$f" ] || continue
+        if [ -f "${f%.json}.html" ] || grep -q '"outbounds"' "$f" 2>/dev/null; then
+            OLD_SUB_JSON="$f"
+            break
+        fi
+        [ -z "$OLD_SUB_JSON" ] && OLD_SUB_JSON="$f"
+    done
+fi
+
+if [ -n "$OLD_SUB_JSON" ]; then
+    echo -e "\n${YEL}Найдена прошлая установка ($OLD_SUB_JSON).${NC}"
+    echo "1) Обновить (сохранить текущие UUID моста, ссылки и fingerprint) [по умолчанию]"
+    echo "2) Переустановить (создать новые ключи, ссылки и настройки)"
+    read -p "Желаете обновить или переустановить? [1/2] (по умолчанию 1 - обновить): " install_choice
+    case "$install_choice" in
+        2|[Rr]|[Rr]einstall|[Пп]ереустановить)
+            UPDATE_MODE=false
+            echo -e "${YEL}Выбрана переустановка.${NC}"
+            ;;
+        *)
+            UPDATE_MODE=true
+            echo -e "${GRN}Выбрано обновление.${NC}"
+            ;;
+    esac
+fi
+
 urldecode() {
     printf '%b' "${1//%/\\x}"
 }
@@ -43,15 +75,6 @@ echo -e "${GRN}Обнаружено $COUNT vless ссылок для моста!
 declare -a NODE_UUID NODE_ADDR NODE_PORT NODE_NAME NODE_TYPE NODE_SEC NODE_FP NODE_SNI NODE_MODE NODE_PATH NODE_EXTRA NODE_ALPN
 declare -a NODE_FLOW NODE_ALPN_JSON
 declare -a BRIDGE_UUID
-
-# Базовый UUID: 3-я группа байт зарезервирована под vlessRoute (0000)
-SERVER_UUID=$(openssl rand -hex 16 | sed 's/\(........\)\(....\)\(....\)\(....\)\(............\)/\1-\2-\3-\4-\5/')
-g1="${SERVER_UUID:0:8}"
-g2="${SERVER_UUID:9:4}"
-g4="${SERVER_UUID:19:4}"
-g5="${SERVER_UUID:24:12}"
-
-BASE_BRIDGE_UUID="${g1}-${g2}-0000-${g4}-${g5}"
 
 for (( i=0; i<COUNT; i++ )); do
     url="${VLESS_URLS[$i]}"
@@ -108,10 +131,6 @@ for (( i=0; i<COUNT; i++ )); do
     else
         NODE_ALPN_JSON[$i]='[ "h2", "http/1.1" ]'
     fi
-
-    ROUTE_ID=$((i + 1))
-    HEX_ROUTE_ID=$(printf "%04x" $ROUTE_ID)
-    BRIDGE_UUID[$i]="${g1}-${g2}-${HEX_ROUTE_ID}-${g4}-${g5}"
 done
 
 SERVER_PORT=443
@@ -251,51 +270,69 @@ if [ "$LOCAL_IP" != "$DNS_IP" ]; then
     fi
 fi
 
-# === ВОПРОСЫ ПОЛЬЗОВАТЕЛЮ ===
-read -p "$(echo -e "\n${YEL}Устанавливать Web Proxy для Telegram? (y/n, по умолчанию n): ${NC}")" choice_mtp
-choice_mtp=${choice_mtp:-n}
-if [[ "$choice_mtp" =~ ^[Yy]$ ]]; then
-    INSTALL_MTP=true
-    NGINX_web_proxy='    # web proxy
-    location / {
-        proxy_pass http://127.0.0.1:8080;
-        proxy_http_version 1.1;
+# === ИЗВЛЕЧЕНИЕ ПАРАМЕТРОВ ПРОШЛОЙ УСТАНОВКИ (ЕСЛИ РЕЖИМ ОБНОВЛЕНИЯ) ===
+OLD_BASE_UUID=""
+OLD_XHTTP_PATH=""
+OLD_SUBPAGE=""
+OLD_FP=""
+OLD_SOCKS_USER=""
+OLD_SOCKS_PASS=""
 
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
+if [ "$UPDATE_MODE" = true ]; then
+    OLD_SUBPAGE=$(basename "$OLD_SUB_JSON" .json)
+    OLD_FP=$(jq -r --arg dom "$DOMAIN" '[.[] | .outbounds[0] | select(.settings.vnext[0].address == $dom) | .streamSettings.tlsSettings.fingerprint][0] // empty' "$OLD_SUB_JSON" 2>/dev/null)
 
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto https;
+    if [ -f /usr/local/etc/xray/config.json ]; then
+        OLD_BASE_UUID=$(jq -r '[.inbounds[] | select(.tag=="RUbrEUtlsVISION") | .settings.clients[0].id][0] // empty' /usr/local/etc/xray/config.json 2>/dev/null)
+        OLD_XHTTP_PATH=$(jq -r '[.inbounds[] | select(.tag=="RUbrEUxhttpTLS") | .streamSettings.xhttpSettings.path][0] // empty' /usr/local/etc/xray/config.json 2>/dev/null | sed 's|^/||')
+        OLD_SOCKS_USER=$(jq -r '[.inbounds[] | select(.tag=="RUsocks5") | .settings.accounts[0].user][0] // empty' /usr/local/etc/xray/config.json 2>/dev/null)
+        OLD_SOCKS_PASS=$(jq -r '[.inbounds[] | select(.tag=="RUsocks5") | .settings.accounts[0].pass][0] // empty' /usr/local/etc/xray/config.json 2>/dev/null)
+    fi
 
-        proxy_buffering off;
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-    }'
-else
-    INSTALL_MTP=false
-    NGINX_web_proxy='    location / {
-        try_files $uri $uri/ =404;
-    }'
+    [ -z "$OLD_BASE_UUID" ] && OLD_BASE_UUID=$(jq -r --arg dom "$DOMAIN" '[.[] | .outbounds[0] | select(.settings.vnext[0].address == $dom) | .settings.vnext[0].users[0].id][0] // empty' "$OLD_SUB_JSON" 2>/dev/null)
+    [ -z "$OLD_XHTTP_PATH" ] && OLD_XHTTP_PATH=$(jq -r --arg dom "$DOMAIN" '[.[] | .outbounds[0] | select(.settings.vnext[0].address == $dom and .streamSettings.network == "xhttp") | .streamSettings.xhttpSettings.path][0] // empty' "$OLD_SUB_JSON" 2>/dev/null | sed 's|^/||')
 fi
 
-echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
-echo "1) chrome    3) safari   5) android   7) 360"
-echo "2) firefox   4) ios      6) edge      8) qq"
-read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
+# Базовый UUID: 3-я группа байт зарезервирована под vlessRoute (0000)
+if [ "$UPDATE_MODE" = true ] && [ ${#OLD_BASE_UUID} -ge 36 ]; then
+    SERVER_UUID="$OLD_BASE_UUID"
+else
+    SERVER_UUID=$(openssl rand -hex 16 | sed 's/\(........\)\(....\)\(....\)\(....\)\(............\)/\1-\2-\3-\4-\5/')
+fi
+g1="${SERVER_UUID:0:8}"
+g2="${SERVER_UUID:9:4}"
+g4="${SERVER_UUID:19:4}"
+g5="${SERVER_UUID:24:12}"
 
-case $fp_choice in
-    1) fpBro="chrome" ;;
-    2) fpBro="firefox" ;;
-    3) fpBro="safari" ;;
-    4) fpBro="ios" ;;
-    5) fpBro="android" ;;
-    6) fpBro="edge" ;;
-    7) fpBro="360" ;;
-    8) fpBro="qq" ;;
-    *) fpBro="firefox" ;;
-esac
+BASE_BRIDGE_UUID="${g1}-${g2}-0000-${g4}-${g5}"
+for (( i=0; i<COUNT; i++ )); do
+    ROUTE_ID=$((i + 1))
+    HEX_ROUTE_ID=$(printf "%04x" $ROUTE_ID)
+    BRIDGE_UUID[$i]="${g1}-${g2}-${HEX_ROUTE_ID}-${g4}-${g5}"
+done
+
+# === ВОПРОСЫ ПОЛЬЗОВАТЕЛЮ ===
+if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_FP" ]; then
+    fpBro="$OLD_FP"
+    echo -e "\n${GRN}✅ Режим обновления: сохранён прежний TLS fingerprint ($fpBro)${NC}"
+else
+    echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
+    echo "1) chrome    3) safari   5) android   7) 360"
+    echo "2) firefox   4) ios      6) edge      8) qq"
+    read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
+
+    case $fp_choice in
+        1) fpBro="chrome" ;;
+        2) fpBro="firefox" ;;
+        3) fpBro="safari" ;;
+        4) fpBro="ios" ;;
+        5) fpBro="android" ;;
+        6) fpBro="edge" ;;
+        7) fpBro="360" ;;
+        8) fpBro="qq" ;;
+        *) fpBro="firefox" ;;
+    esac
+fi
 
 # Установка Xray
 if ! bash -c "$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" @ install --version v26.11.9; then
@@ -305,13 +342,8 @@ fi
 
 # Drop-in для Xray: автоперезапуск, лимит дескрипторов и GOMEMLIMIT
 TOTAL_RAM_MB=$(free -m | awk '/^Mem:/ {print $2}')
-if [ "$INSTALL_MTP" = true ]; then
-    XRAY_RESERVE=340
-    XRAY_PCT=70
-else
-    XRAY_RESERVE=260
-    XRAY_PCT=75
-fi
+XRAY_RESERVE=260
+XRAY_PCT=75
 
 BY_RESERVE=$(( TOTAL_RAM_MB - XRAY_RESERVE ))
 BY_PERCENT=$(( TOTAL_RAM_MB * XRAY_PCT / 100 ))
@@ -330,7 +362,6 @@ Environment="GOMEMLIMIT=${XRAY_MEM_MB}MiB"
 EOF
 systemctl daemon-reload
 
-WEB_PATH="/var/www/$DOMAIN"
 mkdir -p "$WEB_PATH"
 rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
@@ -345,24 +376,7 @@ fi
 
 # ================= ACME.SH =================
 CONFIG_PATH="/etc/nginx/conf.d/default.conf"
-mkdir -p /var/www/html
-
-cat <<EOF > "$CONFIG_PATH"
-server {
-	listen 80 default_server;
-	${IPV6_LISTEN_DEFAULT}
-	server_name _;
-	location /.well-known/acme-challenge/ {
-		root /var/www/html;
-		allow all;
-	}
-	location / {
-		return 301 https://\$host\$request_uri;
-	}
-}
-EOF
-nginx -t && systemctl reload nginx
-mkdir -p /var/lib/xray/cert/
+mkdir -p /var/www/html /var/lib/xray/cert/
 
 export HOME=/root
 ACME_BIN="$HOME/.acme.sh/acme.sh"
@@ -393,8 +407,24 @@ if [ -s /var/lib/xray/cert/fullchain.pem ] && { \
     rm -f /var/lib/xray/cert/fullchain.pem /var/lib/xray/cert/privkey.pem
 fi
 
-# Если сертификата или ключа нет — вычищаем старые домены из acme.sh и выпускаем новый
+# Если сертификата или ключа нет — поднимаем ACME HTTP-01 конфиг, вычищаем старые домены из acme.sh и выпускаем новый
 if [ ! -s /var/lib/xray/cert/fullchain.pem ] || [ ! -s /var/lib/xray/cert/privkey.pem ]; then
+    cat <<EOF > "$CONFIG_PATH"
+server {
+	listen 80 default_server;
+	${IPV6_LISTEN_DEFAULT}
+	server_name _;
+	location /.well-known/acme-challenge/ {
+		root /var/www/html;
+		allow all;
+	}
+	location / {
+		return 301 https://\$host\$request_uri;
+	}
+}
+EOF
+    nginx -t && systemctl reload nginx
+
     for old_conf in "$HOME/.acme.sh"/*/*.conf; do
         [ -f "$old_conf" ] || continue
         grep -q "^Le_Domain=" "$old_conf" || continue
@@ -431,17 +461,21 @@ chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem
 echo -e "${GRN}✅ Сертификат успешно настроен и применен!${NC}"
 # ========================================== #
 
-path_subpage=$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 20)
-path_xhttp=$(openssl rand -base64 15 | tr -dc 'a-z0-9' | head -c 6)
+if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_SUBPAGE" ]; then
+    path_subpage="$OLD_SUBPAGE"
+else
+    path_subpage=$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 20)
+fi
+
+if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_XHTTP_PATH" ]; then
+    path_xhttp="$OLD_XHTTP_PATH"
+else
+    path_xhttp=$(openssl rand -base64 15 | tr -dc 'a-z0-9' | head -c 6)
+fi
 
 cat <<EOF > "$CONFIG_PATH"
 http2 on;
 server_tokens off;
-
-map \$http_upgrade \$connection_upgrade {
-    default upgrade;
-    ''      close;
-}
 
 server {
     server_name $DOMAIN;
@@ -489,7 +523,9 @@ server {
         grpc_pass grpc://127.0.0.1:3333;
     }
 
-$NGINX_web_proxy
+    location / {
+        try_files \$uri \$uri/ =404;
+    }
 
     location ~ /\.ht {
         deny all;
@@ -511,8 +547,13 @@ EOF
 nginx -t && systemctl restart nginx || { echo -e "${RED}❌ Ошибка в конфигурации Nginx!${NC}"; exit 1; }
 
 SCRIPT_DIR=/usr/local/etc/xray
-socksUser=$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 6)
-socksPasw=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 16)
+if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_SOCKS_USER" ] && [ -n "$OLD_SOCKS_PASS" ]; then
+    socksUser="$OLD_SOCKS_USER"
+    socksPasw="$OLD_SOCKS_PASS"
+else
+    socksUser=$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 6)
+    socksPasw=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 16)
+fi
 
 # Функция сборки streamSettings для подключения к EU ноде (TLS или none)
 build_node_stream_settings() {
@@ -1135,13 +1176,6 @@ systemctl restart xray
 subPageLink="https://$DOMAIN/$path_subpage.json"
 configListLink="https://$DOMAIN/$path_subpage.html"
 
-if [ "$INSTALL_MTP" = true ]; then
-    echo -e "\n\n${GRN}Устанавливаем Telegram Web Proxy ${NC}"
-    source <(curl -sL https://raw.githubusercontent.com/xVRVx/autoXRAY/refs/heads/main/test/telegram/web-proxy.sh)
-else
-    MTProto=""
-fi
-
 cat > "$WEB_PATH/$path_subpage.html" <<'EOF'
 <!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <meta name="robots" content="noindex,nofollow">
@@ -1149,7 +1183,7 @@ cat > "$WEB_PATH/$path_subpage.html" <<'EOF'
 <link rel="icon" type="image/svg+xml" href='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMDBCRkZGIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+PHBhdGggZD0iTTIxIDJsLTIgMm0tNy42MSA3LjYxYTUuNSA1LjUgMCAxIDEtNy43NzggNy43NzggNS41IDUuNSAwIDAgMSA3Ljc3Ny03Ljc3N3ptMCAwTDE1LjUgNy41bTAgMGwzIDNMMjIgN2wtMy0zbS0zLjUgMy41TDE5IDQiLz48L3N2Zz4='>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode/1.5.1/qrcode.min.js"></script>
 <style>
-body{font-family:monospace;background:#121212;color:#e0e0e0;padding:10px;max-width:900px;margin:0 auto}h2{color:#c3e88d;border-top:2px solid #333;padding-top:20px;margin:15px 0 10px;font-size:18px}.config-row{background:#1e1e1e;border:1px solid #333;border-radius:6px;padding:5px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}.config-label{background:#2c2c2c;color:#82aaff;padding:6px 10px;border-radius:4px;font-weight:700;font-size:13px;white-space:nowrap;min-width:140px;text-align:center}.config-code{flex:1;white-space:nowrap;overflow-x:auto;padding:8px;background:#121212;border-radius:4px;color:#c3e88d;font-size:12px;scrollbar-width:none}.config-code::-webkit-scrollbar{display:none}.btn-action{border:1px solid #555;padding:6px 12px;border-radius:4px;cursor:pointer;font-weight:700;font-size:12px;transition:all .2s;height:32px;display:flex;align-items:center;justify-content:center}.copy-btn{background:#333;color:#e0e0e0;min-width:60px}.copy-btn:hover{background:#c3e88d;color:#121212;border-color:#c3e88d}.qr-btn{background:#333;color:#82aaff;border-color:#82aaff;min-width:40px}.qr-btn:hover{background:#82aaff;color:#121212}.btn-group{display:flex;gap:10px;margin:10px 0 20px}.btn{flex:1;background:#2c2c2c;color:#c3e88d;border:1px solid #c3e88d;padding:10px;text-align:center;border-radius:6px;text-decoration:none;font-weight:700;font-size:14px}.btn:hover{background:#c3e88d;color:#121212}.btn.download{border-color:#82aaff;color:#82aaff}.btn.download:hover{background:#82aaff;color:#121212}.btn.tg{border-color:#2AABEE;color:#2AABEE}.btn.tg:hover{background:#2AABEE;color:#fff}.modal-overlay{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.85);z-index:999;justify-content:center;align-items:center;backdrop-filter:blur(3px)}.modal-content{background:#1e1e1e;padding:20px;border-radius:10px;border:1px solid #82aaff;text-align:center}#qrcode{background:#fff;padding:10px;border-radius:6px;margin-bottom:10px}#qrcode canvas,#qrcode img{display:block;margin:0 auto}.qr-err{color:#c31e1e;font-size:13px;padding:10px;background:#fff;border-radius:4px;font-weight:700}.close-modal-btn{background:#c31e1e;color:#fff;border:none;padding:8px 20px;border-radius:4px;cursor:pointer}@media(max-width:600px){.config-label{width:100%;margin-bottom:2px}.config-code{min-width:100%;order:3}.btn-action{flex:1;order:2}}
+body{font-family:monospace;background:#121212;color:#e0e0e0;padding:10px;max-width:900px;margin:0 auto}h2{color:#c3e88d;border-top:2px solid #333;padding-top:20px;margin:15px 0 10px;font-size:18px}.config-row{background:#1e1e1e;border:1px solid #333;border-radius:6px;padding:5px;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}.config-label{background:#2c2c2c;color:#82aaff;padding:6px 10px;border-radius:4px;font-weight:700;font-size:13px;white-space:nowrap;min-width:140px;text-align:center}.config-code{flex:1;white-space:nowrap;overflow-x:auto;padding:8px;background:#121212;border-radius:4px;color:#c3e88d;font-size:12px;scrollbar-width:none}.config-code::-webkit-scrollbar{display:none}.btn-action{border:1px solid #555;padding:6px 12px;border-radius:4px;cursor:pointer;font-weight:700;font-size:12px;transition:all .2s;height:32px;display:flex;align-items:center;justify-content:center}.copy-btn{background:#333;color:#e0e0e0;min-width:60px}.copy-btn:hover{background:#c3e88d;color:#121212;border-color:#c3e88d}.qr-btn{background:#333;color:#82aaff;border-color:#82aaff;min-width:40px}.qr-btn:hover{background:#82aaff;color:#121212}.btn-group{display:flex;gap:10px;margin:10px 0 20px}.btn{flex:1;background:#2c2c2c;color:#c3e88d;border:1px solid #c3e88d;padding:10px;text-align:center;border-radius:6px;text-decoration:none;font-weight:700;font-size:14px}.btn:hover{background:#c3e88d;color:#121212}.btn.download{border-color:#82aaff;color:#82aaff}.btn.download:hover{background:#82aaff;color:#121212}.modal-overlay{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,.85);z-index:999;justify-content:center;align-items:center;backdrop-filter:blur(3px)}.modal-content{background:#1e1e1e;padding:20px;border-radius:10px;border:1px solid #82aaff;text-align:center}#qrcode{background:#fff;padding:10px;border-radius:6px;margin-bottom:10px}#qrcode canvas,#qrcode img{display:block;margin:0 auto}.qr-err{color:#c31e1e;font-size:13px;padding:10px;background:#fff;border-radius:4px;font-weight:700}.close-modal-btn{background:#c31e1e;color:#fff;border:none;padding:8px 20px;border-radius:4px;cursor:pointer}@media(max-width:600px){.config-label{width:100%;margin-bottom:2px}.config-code{min-width:100%;order:3}.btn-action{flex:1;order:2}}
 </style>
 <script>
 function copyText(e,t){navigator.clipboard.writeText(document.getElementById(e).innerText.trim()).then(()=>{let o=t.innerText;t.innerText="OK",t.style.cssText="background:#c3e88d;color:#121212",setTimeout(()=>{t.innerText=o,t.style.cssText=""},1500)}).catch(e=>console.error(e))}
@@ -1215,17 +1249,6 @@ EOF
     ((idx++))
 done
 
-if [ "$INSTALL_MTP" = true ]; then
-cat >> "$WEB_PATH/$path_subpage.html" <<EOF
-<div class="config-row">
-    <div class="config-label">Telegram Web Proxy</div>
-    <div class="config-code" id="mtproto">${MTProto}</div>
-    <button class="btn-action copy-btn" onclick="copyText('mtproto', this)">Copy</button>
-    <a href="${MTProto}" target="_blank" class="btn-action qr-btn" title="автодобавление прокси в тг" style="text-decoration:none">✈️ Add to TG</a>
-</div>
-EOF
-fi
-
 cat >> "$WEB_PATH/$path_subpage.html" <<EOF
 <h2>💠 Все конфиги вместе</h2>
 <div class="config-row">
@@ -1240,18 +1263,10 @@ cat >> "$WEB_PATH/$path_subpage.html" <<EOF
 EOF
 
 echo -e "\n${YEL}=== Финальная проверка статусов ===${NC}"
-if [ "$INSTALL_MTP" = true ]; then
-    if systemctl is-active --quiet telemt; then echo -e "Telemt: ${GRN}RUNNING${NC}"; else echo -e "Telemt: ${RED}STOPPED/ERROR${NC}"; fi
-    if systemctl is-active --quiet tproxy-server; then echo -e "WebProxy: ${GRN}RUNNING${NC}"; else echo -e "WebProxy: ${RED}STOPPED/ERROR${NC}"; fi
-fi
 if systemctl is-active --quiet nginx; then echo -e "Nginx: ${GRN}RUNNING${NC}" ; else echo -e "Nginx: ${RED}STOPPED/ERROR${NC}"; fi
 if systemctl is-active --quiet xray; then echo -e "XRAY: ${GRN}RUNNING${NC}"; else echo -e "XRAY: ${RED}STOPPED/ERROR${NC}"; fi
 
 echo -e "\n"
-if [ "$INSTALL_MTP" = true ]; then
-    echo -e "${YEL}Telegram Web Proxy для ТГ:${NC}"
-    echo -e "${CYAN}$MTProto${NC}\n"
-fi
 
 echo -e "
 ${YEL}✅ Сгенерировано мостов: ${GRN}$COUNT${NC}
