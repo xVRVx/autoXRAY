@@ -7,7 +7,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m'
 
-echo -e "${GRN}Версия: 06-caddyBridge ${NC}"
+echo -e "${GRN}Версия: 07-caddyBridge ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -116,8 +116,16 @@ echo -e "${YEL}Установка Caddy и утилит...${NC}"
 apt-get update && apt-get install -y debian-keyring debian-archive-keyring apt-transport-https \
     curl gnupg2 jq dnsutils openssl socat cron psmisc qrencode
 
-curl -1sLF 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-curl -1sLF 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+TMP_CADDY_KEY=$(mktemp)
+curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' -o "$TMP_CADDY_KEY" && \
+    gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg "$TMP_CADDY_KEY" || \
+    { rm -f "$TMP_CADDY_KEY"; echo -e "${RED}❌ Ошибка загрузки GPG-ключа Caddy!${NC}"; exit 1; }
+rm -f "$TMP_CADDY_KEY"
+
+curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list || \
+    { echo -e "${RED}❌ Ошибка добавления репозитория Caddy!${NC}"; exit 1; }
+
+chmod 644 /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
 
 apt-get update
 apt-get install -y caddy || { echo -e "${RED}❌ Ошибка установки Caddy!${NC}"; exit 1; }
@@ -516,7 +524,8 @@ $CADDY_HANDLERS
 }
 EOF
 
-echo -e "${YEL}Валидация конфигурации Caddy...${NC}"
+echo -e "${YEL}Форматирование и валидация конфигурации Caddy...${NC}"
+caddy fmt --overwrite "$CADDYFILE" || { echo -e "${RED}❌ Ошибка форматирования Caddyfile!${NC}"; exit 1; }
 caddy validate --config "$CADDYFILE" || { echo -e "${RED}❌ Ошибка в Caddyfile!${NC}"; exit 1; }
 
 systemctl restart caddy
