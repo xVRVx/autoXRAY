@@ -11,10 +11,9 @@ Bash-скрипт для автоматической настройки ядр�
 
 | Обновление | Суть |
 |:--|:--|
-| **UPD6** | Ядро переведено на `v26.11.9` — обновите клиентские приложения |
-| **UPD5** | Добавлен caddyBridge.sh - мост xhttp без xray, только caddy  |
-| **UPD4** | Все инбаунды переведены на **443** порт |
-| **UPD3** | Добавлен **Web Proxy TG** |
+| **UPD5** | Ядро переведено на `v26.11.9` — обновите клиентские приложения |
+| **UPD4** | Добавлен caddyBridge.sh - мост xhttp без xray, только caddy  |
+| **UPD3** | Все инбаунды переведены на **443** порт |
 | **UPD2** | Описание неактуальных скриптов → [old/oldScriptReadme.md](old/oldScriptReadme.md) |
 | **UPD1** | Добавлен раздел [«Мост RU → EU»](#bridge) |
 
@@ -203,28 +202,6 @@ bash -c "$(curl -L https://raw.githubusercontent.com/xVRVx/autoXRAY/main/caddyBr
 Редактировать конфиг: **`/usr/local/etc/xray/config.json`**
 
 После изменений ядро надо перезапустить: **`systemctl restart xray`**
-
----
-
-## 📨 Telegram Web Proxy
-
-В связи с начавшейся блокировкой Telegram выпущена сборка с **web proxy** на порту 443 и маскировкой под собственный сайт.
-
-**Принцип работы:**
-
-```
-443 XRAY → tproxy-server → MTP TELEMT
-```
-
-**Конфигурации:**
-
-| Файл | Назначение |
-|:--|:--|
-| `/etc/telemt/telemt.toml` | Настройки TeleMT |
-| `/etc/tproxy-server/config.json` | Конфиг tproxy-сервера |
-| `/etc/tproxy-server/profiles.json` | Профили прокси |
-
-При установке скрипт спросит, нужен ли web proxy — отвечайте `y`, если он вам нужен.
 
 ---
 
