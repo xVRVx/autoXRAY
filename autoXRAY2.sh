@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 167 ${NC}"
+echo -e "${GRN}Версия: 168 ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -316,7 +316,7 @@ server {
 	}
 }
 EOF
-    nginx -t && systemctl reload nginx
+nginx -t && systemctl reload-or-restart nginx
 
     for old_conf in "$HOME/.acme.sh"/*/*.conf; do
         [ -f "$old_conf" ] || continue
@@ -333,13 +333,19 @@ EOF
     $ACME_BIN --register-account -m mail@$DOMAIN --server zerossl
 
     echo -e "\n${YEL}Выпуск сертификата (сначала ZeroSSL, затем Let's Encrypt)...${NC}"
-    $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server zerossl --keylength ec-256 || \
-    $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server letsencrypt --keylength ec-256
+    $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server zerossl --keylength ec-384
+    acme_rc=$?
+    if [ "$acme_rc" -ne 0 ] && [ "$acme_rc" -ne 2 ]; then
+        $ACME_BIN --issue -d "$DOMAIN" -w /var/www/html --server letsencrypt --keylength ec-384
+        acme_rc=$?
+    fi
 
-    $ACME_BIN --install-cert -d "$DOMAIN" --ecc \
-      --fullchain-file /var/lib/xray/cert/fullchain.pem \
-      --key-file /var/lib/xray/cert/privkey.pem \
-      --reloadcmd "chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem; systemctl reload nginx; systemctl restart xray"
+    if [ "$acme_rc" -eq 0 ] || [ "$acme_rc" -eq 2 ]; then
+        $ACME_BIN --install-cert -d "$DOMAIN" --ecc \
+          --fullchain-file /var/lib/xray/cert/fullchain.pem \
+          --key-file /var/lib/xray/cert/privkey.pem \
+          --reloadcmd "chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem; systemctl reload nginx; systemctl restart xray"
+    fi
 fi
 
 # Жесткая проверка: оба файла появились и не пустые?
