@@ -29,7 +29,7 @@ echo -e "y" | bash <(curl -fsSL https://gitlab.com/fscarmen/warp/-/raw/main/menu
 	{
 	  "outboundTag": "warp",
 	  "domain": ["ifconfig.me","checkip.amazonaws.com","pify.org",
-"2ip.io","geosite:category-ip-geo-detect","habr.com",,"geosite:canva","geosite:whatsapp"]
+"2ip.io","geosite:category-ip-geo-detect","habr.com","geosite:canva","geosite:whatsapp"]
 	}
 ```
 
@@ -41,6 +41,8 @@ echo -e "y" | bash <(curl -fsSL https://gitlab.com/fscarmen/warp/-/raw/main/menu
 ## Если WARP по скрипту не ставится
 
 Вы вытащили сектор «приз», и скрипту, скорее всего, не хватает виртуализации или инструкций процессора.
+
+
 
 **Удалите скрипт**
 ```
@@ -58,3 +60,5 @@ bash -c "$(curl -L https://raw.githubusercontent.com/xVRVx/autoXRAY/refs/heads/m
 ```
 warp-cli disconnect; apt-get remove cloudflare-warp -y
 ```
+
+[Как пустить warp через ipV6](https://github.com/xVRVx/autoXRAY/issues/195) - иногда нужно для Gemini
