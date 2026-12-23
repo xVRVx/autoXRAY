@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 168-Bridge ${NC}"
+echo -e "${GRN}Версия: 169-Bridge ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -49,6 +49,7 @@ if [ -d "$WEB_PATH" ]; then
     done
 fi
 
+# === ВСЕ ВОПРОСЫ ПОЛЬЗОВАТЕЛЮ СРАЗУ НА СТАРТЕ ===
 if [ -n "$OLD_SUB_JSON" ]; then
     echo -e "\n${YEL}Найдена прошлая установка ($OLD_SUB_JSON).${NC}"
     echo "1) Обновить (сохранить ссылку на подписку, перегенерировать ключи и конфиги) [по умолчанию]"
@@ -66,6 +67,43 @@ if [ -n "$OLD_SUB_JSON" ]; then
             ;;
     esac
 fi
+
+LOCAL_IP=$(hostname -I | awk '{print $1}')
+if command -v dig >/dev/null 2>&1; then
+    DNS_IP=$(dig +short "$DOMAIN" A | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+else
+    DNS_IP=$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk '$1 !~ /^127\./ {print $1; exit}')
+fi
+
+if [ "$LOCAL_IP" != "$DNS_IP" ]; then
+    echo -e "\n${RED}❌ Внимание: IP-адрес ($LOCAL_IP) не совпадает с A-записью $DOMAIN ($DNS_IP).${NC}"
+    echo -e "${YEL}Правильно укажите одну A-запись для вашего домена в ДНС - $LOCAL_IP ${NC}"
+    read -p "Продолжить на ваш страх и риск? (y/N): " choice
+    if [[ ! "$choice" =~ ^[Yy]$ ]]; then
+        echo -e "${RED}Выполнение скрипта прервано.${NC}"
+        exit 1
+    fi
+    echo -e "${YEL}Продолжение выполнения скрипта...${NC}"
+fi
+
+echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
+echo "1) chrome    3) safari   5) android   7) 360"
+echo "2) firefox   4) ios      6) edge      8) qq"
+read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
+
+case $fp_choice in
+    1) fpBro="chrome" ;;
+    2) fpBro="firefox" ;;
+    3) fpBro="safari" ;;
+    4) fpBro="ios" ;;
+    5) fpBro="android" ;;
+    6) fpBro="edge" ;;
+    7) fpBro="360" ;;
+    8) fpBro="qq" ;;
+    *) fpBro="firefox" ;;
+esac
+echo -e "${GRN}Выбран fingerprint: $fpBro. Начинаем установку...${NC}\n"
+# ================================================
 
 urldecode() {
     printf '%b' "${1//%/\\x}"
@@ -274,37 +312,11 @@ systemctl daemon-reload
 systemctl enable --now nginx
 systemctl enable --now cron
 
-LOCAL_IP=$(hostname -I | awk '{print $1}')
-DNS_IP=$(dig +short "$DOMAIN" | grep '^[0-9]' | head -n 1)
-
-if [ "$LOCAL_IP" != "$DNS_IP" ]; then
-    echo -e "${RED}❌ Внимание: IP-адрес ($LOCAL_IP) не совпадает с A-записью $DOMAIN ($DNS_IP).${NC}"
-    read -p "Продолжить на ваш страх и риск? (y/N):" choice
-    if [[ ! "$choice" =~ ^[Yy]$ ]]; then
-        exit 1
-    fi
-fi
-
-# === ВОПРОСЫ ПОЛЬЗОВАТЕЛЮ ===
-echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
-echo "1) chrome    3) safari   5) android   7) 360"
-echo "2) firefox   4) ios      6) edge      8) qq"
-read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
-
-case $fp_choice in
-    1) fpBro="chrome" ;;
-    2) fpBro="firefox" ;;
-    3) fpBro="safari" ;;
-    4) fpBro="ios" ;;
-    5) fpBro="android" ;;
-    6) fpBro="edge" ;;
-    7) fpBro="360" ;;
-    8) fpBro="qq" ;;
-    *) fpBro="firefox" ;;
-esac
+# Останавливаем Xray до обновления, чтобы install-release.sh не запускал его со старым конфигом
+systemctl stop xray >/dev/null 2>&1 || true
 
 # Установка Xray
-if ! bash -c "$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" @ install --version v26.11.9; then
+if ! bash -c "$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" @ install --version v26.12.22; then
     echo -e "${RED}❌ Ошибка установки Xray!${NC}"
     exit 1
 fi
@@ -330,10 +342,6 @@ LimitNOFILE=1048576
 Environment="GOMEMLIMIT=${XRAY_MEM_MB}MiB"
 EOF
 systemctl daemon-reload
-
-mkdir -p "$WEB_PATH"
-rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
 
 # Проверка активности IPv6 для корректной работы ACME HTTP-01 на порту 80
 IPV6_LISTEN_DEFAULT=""
@@ -435,6 +443,11 @@ fi
 chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem
 echo -e "${GRN}✅ Сертификат успешно настроен и применен!${NC}"
 # ========================================== #
+
+# Создание директории сайта, очистка старых файлов и генерация сайта-маскировки (уже после успешной установки Xray и сертификата)
+mkdir -p "$WEB_PATH"
+rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
 
 if [ "$UPDATE_MODE" = true ] && [ -n "$OLD_SUBPAGE" ]; then
     path_subpage="$OLD_SUBPAGE"
@@ -578,7 +591,6 @@ EOF
 
     OUTBOUNDS+="$(cat <<EOF
     {
-      "mux": { "concurrency": -1, "enabled": false },
       "tag": "proxy-$i",
       "protocol": "vless",
       "settings": {
@@ -742,7 +754,14 @@ $OUTBOUNDS
     },
     {
       "tag": "block",
-      "protocol": "blackhole"
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [
+          {
+            "action": "block"
+          }
+        ]
+      }
     }
   ],
   "routing": {
@@ -962,7 +981,15 @@ print_config() {
   "outbounds": [
 $PROXY_OUTBOUND,
     { "tag": "direct", "protocol": "freedom" },
-    { "tag": "block", "protocol": "blackhole" }
+    {
+      "tag": "block",
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [
+          { "action": "block" }
+        ]
+      }
+    }
   ],
   "remarks": "$REMARK"
 }
@@ -977,7 +1004,6 @@ ALL_LINKS_TEXT=""
 if [ $COUNT -gt 1 ]; then
     OUT_AUTO_XHTTP=$(cat <<EOF
     {
-      "mux": { "concurrency": -1, "enabled": false },
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
@@ -1031,7 +1057,6 @@ for (( i=0; i<COUNT; i++ )); do
 
     OUT_TLS_XHTTP=$(cat <<EOF
     {
-      "mux": { "concurrency": -1, "enabled": false },
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
@@ -1073,7 +1098,6 @@ EOF
 
     OUT_TLS_VISION=$(cat <<EOF
     {
-      "mux": { "concurrency": -1, "enabled": false },
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
@@ -1105,7 +1129,6 @@ EOF
 
     OUT_DIRECT_EU=$(cat <<EOF
     {
-      "mux": { "concurrency": -1, "enabled": false },
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
