@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 169-тест2 ${NC}"
+echo -e "${GRN}Версия: 169-тест3 ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -231,6 +231,9 @@ rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
 
 # Генерируем сайт маскировку
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
+
+# Останавливаем Xray до обновления, чтобы install-release.sh не запускал его со старым конфигом
+systemctl stop xray >/dev/null 2>&1 || true
 
 # Установка Xray
 if ! bash -c "$(curl -fsSL https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh)" @ install --version v26.12.22; then
@@ -678,18 +681,21 @@ cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
     },
     {
       "tag": "block",
-      "protocol": "blackhole"
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [
+          {
+            "action": "block"
+          }
+        ]
+      }
     },
 	{
 	  "tag": "warp",
 	  "protocol": "socks",
 	  "settings": {
-		"servers": [
-		  {
-			"address": "127.0.0.1",
-			"port": 40000
-		  }
-		]
+		"address": "127.0.0.1",
+		"port": 40000
 	  },
 	  "targetStrategy": "ForceIPv4v6"
 	}
@@ -1012,6 +1018,9 @@ HYSTERIA2='{
   print_config "$HYSTERIA2"      "🇪🇺 HYSTERIA2"
   echo "]"
 ) | envsubst > "$WEB_PATH/$path_subpage.json"
+
+mkdir -p /var/log/xray
+id -u xray >/dev/null 2>&1 && chown -R xray:xray /var/log/xray
 
 systemctl restart xray
 echo -e "Перезапуск XRAY"
