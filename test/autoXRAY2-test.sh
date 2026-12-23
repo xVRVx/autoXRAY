@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 169 ${NC}"
+echo -e "${GRN}Версия: 169-тест ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -41,6 +41,7 @@ if [ -d "$WEB_PATH" ]; then
     done
 fi
 
+# === ВСЕ ВОПРОСЫ ПОЛЬЗОВАТЕЛЮ СРАЗУ НА СТАРТЕ ===
 if [ -n "$OLD_SUB_JSON" ]; then
     echo -e "\n${YEL}Найдена прошлая установка ($OLD_SUB_JSON).${NC}"
     echo "1) Обновить (сохранить ссылку на подписку, перегенерировать ключи и конфиги) [по умолчанию]"
@@ -58,6 +59,45 @@ if [ -n "$OLD_SUB_JSON" ]; then
             ;;
     esac
 fi
+
+LOCAL_IP=$(hostname -I | awk '{print $1}')
+if command -v dig >/dev/null 2>&1; then
+    DNS_IP=$(dig +short "$DOMAIN" A | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1)
+else
+    DNS_IP=$(getent ahostsv4 "$DOMAIN" 2>/dev/null | awk '$1 !~ /^127\./ {print $1; exit}')
+fi
+
+if [ "$LOCAL_IP" != "$DNS_IP" ]; then
+    echo -e "\n${RED}❌ Внимание: IP-адрес ($LOCAL_IP) не совпадает с A-записью $DOMAIN ($DNS_IP).${NC}"
+    echo -e "${YEL}Правильно укажите одну A-запись для вашего домена в ДНС - $LOCAL_IP ${NC}"
+
+    read -p "Продолжить на ваш страх и риск? (y/N): " choice
+
+    if [[ ! "$choice" =~ ^[Yy]$ ]]; then
+        echo -e "${RED}Выполнение скрипта прервано.${NC}"
+        exit 1
+    fi
+    echo -e "${YEL}Продолжение выполнения скрипта...${NC}"
+fi
+
+echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
+echo "1) chrome    3) safari   5) android   7) 360"
+echo "2) firefox   4) ios      6) edge      8) qq"
+read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
+
+case $fp_choice in
+    1) fpBro="chrome" ;;
+    2) fpBro="firefox" ;;
+    3) fpBro="safari" ;;
+    4) fpBro="ios" ;;
+    5) fpBro="android" ;;
+    6) fpBro="edge" ;;
+    7) fpBro="360" ;;
+    8) fpBro="qq" ;;
+    *) fpBro="firefox" ;;
+esac
+echo -e "${GRN}Выбран fingerprint: $fpBro. Начинаем установку...${NC}\n"
+# ================================================
 
 export DEBIAN_FRONTEND=noninteractive
 
@@ -184,41 +224,6 @@ systemctl daemon-reload
 
 systemctl enable --now nginx
 systemctl enable --now cron
-
-LOCAL_IP=$(hostname -I | awk '{print $1}')
-DNS_IP=$(dig +short "$DOMAIN" | grep '^[0-9]' | head -n 1)
-
-if [ "$LOCAL_IP" != "$DNS_IP" ]; then
-    echo -e "${RED}❌ Внимание: IP-адрес ($LOCAL_IP) не совпадает с A-записью $DOMAIN ($DNS_IP).${NC}"
-    echo -e "${YEL}Правильно укажите одну A-запись для вашего домена в ДНС - $LOCAL_IP ${NC}"
-
-	read -p "Продолжить на ваш страх и риск? (y/N):" choice
-
-	if [[ ! "$choice" =~ ^[Yy]$ ]]; then
-		echo -e "${RED}Выполнение скрипта прервано.${NC}"
-		exit 1
-	fi
-    echo -e "${YEL}Продолжение выполнения скрипта...${NC}"
-fi
-
-# === ВОПРОСЫ ПОЛЬЗОВАТЕЛЮ ===
-echo -e "\n${YEL}Выберите TLS fingerprint для маскировки трафика:${NC}"
-echo "1) chrome    3) safari   5) android   7) 360"
-echo "2) firefox   4) ios      6) edge      8) qq"
-read -p "Введите номер [1-8] (по умолчанию 2 - firefox): " fp_choice
-
-case $fp_choice in
-    1) fpBro="chrome" ;;
-    2) fpBro="firefox" ;;
-    3) fpBro="safari" ;;
-    4) fpBro="ios" ;;
-    5) fpBro="android" ;;
-    6) fpBro="edge" ;;
-    7) fpBro="360" ;;
-    8) fpBro="qq" ;;
-    *) fpBro="firefox" ;;
-esac
-# ============================
 
 # Создание директории сайта и очистка старых файлов
 mkdir -p "$WEB_PATH"
@@ -500,6 +505,9 @@ export xray_uuid_vrv xray_shortIds_vrv DOMAIN path_subpage path_xhttp WEB_PATH s
 cat << 'EOF' | envsubst > "$SCRIPT_DIR/config.json"
 {
   "log": {
+    "dnsLog": false,
+    "access": "none",
+    "error": "/var/log/xray/error.log",
     "loglevel": "warning"
   },
   "dns": {
