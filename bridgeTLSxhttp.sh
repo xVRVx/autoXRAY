@@ -8,7 +8,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m' # No Color
 
-echo -e "${GRN}Версия: 169-Bridge ${NC}"
+echo -e "${GRN}Версия: 170-Bridge ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -580,12 +580,11 @@ for (( i=0; i<COUNT; i++ )); do
 EOF
 )"
 
-    # Динамическая сборка объекта пользователя с учетом flow из ссылки
-    USER_SETTINGS="{ \"id\": \"${NODE_UUID[$i]}\", \"encryption\": \"none\""
+    # Плоский settings для VLESS (Xray 26.12+)
+    VLESS_SETTINGS="\"address\": \"${NODE_ADDR[$i]}\", \"port\": ${NODE_PORT[$i]}, \"id\": \"${NODE_UUID[$i]}\", \"encryption\": \"none\""
     if [ -n "${NODE_FLOW[$i]}" ]; then
-        USER_SETTINGS+=", \"flow\": \"${NODE_FLOW[$i]}\""
+        VLESS_SETTINGS+=", \"flow\": \"${NODE_FLOW[$i]}\""
     fi
-    USER_SETTINGS+=" }"
 
     STREAM_CFG="$(build_node_stream_settings "$i")"
 
@@ -594,13 +593,7 @@ EOF
       "tag": "proxy-$i",
       "protocol": "vless",
       "settings": {
-        "vnext":[
-          {
-            "port": ${NODE_PORT[$i]},
-            "users":[ $USER_SETTINGS ],
-            "address": "${NODE_ADDR[$i]}"
-          }
-        ]
+        $VLESS_SETTINGS
       },
       "streamSettings": {
         $STREAM_CFG
@@ -1007,11 +1000,10 @@ if [ $COUNT -gt 1 ]; then
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
-        "vnext":[{
-          "address": "$DOMAIN",
-          "port": 443,
-          "users":[{ "id": "${BASE_BRIDGE_UUID}", "encryption": "none" }]
-        }]
+        "address": "$DOMAIN",
+        "port": 443,
+        "id": "${BASE_BRIDGE_UUID}",
+        "encryption": "none"
       },
       "streamSettings": {
         "network": "xhttp",
@@ -1060,11 +1052,10 @@ for (( i=0; i<COUNT; i++ )); do
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
-        "vnext":[{
-          "address": "$DOMAIN",
-          "port": 443,
-          "users":[{ "id": "${BRIDGE_UUID[$i]}", "encryption": "none" }]
-        }]
+        "address": "$DOMAIN",
+        "port": 443,
+        "id": "${BRIDGE_UUID[$i]}",
+        "encryption": "none"
       },
       "streamSettings": {
         "network": "xhttp",
@@ -1101,11 +1092,11 @@ EOF
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
-        "vnext":[{
-          "address": "$DOMAIN",
-          "port": 443,
-          "users":[{ "id": "${BRIDGE_UUID[$i]}", "flow": "xtls-rprx-vision", "encryption": "none" }]
-        }]
+        "address": "$DOMAIN",
+        "port": 443,
+        "id": "${BRIDGE_UUID[$i]}",
+        "encryption": "none",
+        "flow": "xtls-rprx-vision"
       },
       "streamSettings": {
         "network": "raw",
@@ -1119,11 +1110,10 @@ EOF
 EOF
 )
 
-    USER_SETTINGS="{ \"id\": \"${NODE_UUID[$i]}\", \"encryption\": \"none\""
+    VLESS_SETTINGS="\"address\": \"${NODE_ADDR[$i]}\", \"port\": ${NODE_PORT[$i]}, \"id\": \"${NODE_UUID[$i]}\", \"encryption\": \"none\""
     if [ -n "${NODE_FLOW[$i]}" ]; then
-        USER_SETTINGS+=", \"flow\": \"${NODE_FLOW[$i]}\""
+        VLESS_SETTINGS+=", \"flow\": \"${NODE_FLOW[$i]}\""
     fi
-    USER_SETTINGS+=" }"
 
     STREAM_CFG="$(build_node_stream_settings "$i")"
 
@@ -1132,11 +1122,7 @@ EOF
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
-        "vnext":[{
-          "address": "${NODE_ADDR[$i]}",
-          "port": ${NODE_PORT[$i]},
-          "users":[ $USER_SETTINGS ]
-        }]
+        $VLESS_SETTINGS
       },
       "streamSettings": {
         $STREAM_CFG

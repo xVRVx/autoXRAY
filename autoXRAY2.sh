@@ -225,13 +225,6 @@ systemctl daemon-reload
 systemctl enable --now nginx
 systemctl enable --now cron
 
-# Создание директории сайта и очистка старых файлов
-mkdir -p "$WEB_PATH"
-rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
-
-# Генерируем сайт маскировку
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
-
 # Останавливаем Xray до обновления, чтобы install-release.sh не запускал его со старым конфигом
 systemctl stop xray >/dev/null 2>&1 || true
 
@@ -367,6 +360,11 @@ fi
 chmod 644 /var/lib/xray/cert/privkey.pem /var/lib/xray/cert/fullchain.pem
 echo -e "${GRN}✅ Сертификат успешно настроен и применен!${NC}"
 # ========================================== #
+
+# Создание директории сайта, очистка старых файлов и генерация сайта-маскировки (уже после успешной установки Xray и сертификата)
+mkdir -p "$WEB_PATH"
+rm -f "$WEB_PATH"/*.html "$WEB_PATH"/*.json 2>/dev/null
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH"
 
 path_xhttp=$(openssl rand -base64 15 | tr -dc 'a-z0-9' | head -c 6)
 
@@ -927,11 +925,10 @@ OUT_XHTTP='{
   "tag": "proxy",
   "protocol": "vless",
   "settings": {
-    "vnext": [{
-      "address": "$DOMAIN",
-      "port": 443,
-      "users": [{ "id": "${xray_uuid_vrv}", "encryption": "none" }]
-    }]
+    "address": "$DOMAIN",
+    "port": 443,
+    "id": "${xray_uuid_vrv}",
+    "encryption": "none"
   },
   "streamSettings": {
     "network": "xhttp",
@@ -968,11 +965,11 @@ OUT_VISION='{
   "tag": "proxy",
   "protocol": "vless",
   "settings": {
-    "vnext": [{
-      "address": "$DOMAIN",
-      "port": 443,
-      "users": [{ "id": "${xray_uuid_vrv}", "flow": "xtls-rprx-vision", "encryption": "none" }]
-    }]
+    "address": "$DOMAIN",
+    "port": 443,
+    "id": "${xray_uuid_vrv}",
+    "encryption": "none",
+    "flow": "xtls-rprx-vision"
   },
   "streamSettings": {
     "network": "raw",
