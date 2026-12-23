@@ -7,7 +7,7 @@ YEL='\033[1;33m'
 CYAN='\033[1;36m'
 NC='\033[0m'
 
-echo -e "${GRN}Версия: 07-caddyBridge ${NC}"
+echo -e "${GRN}Версия: 08-caddyBridge ${NC}"
 sleep 1
 
 [[ $EUID -eq 0 ]] || { echo -e "${RED}❌ Скрипту нужны root права!${NC}"; exit 1; }
@@ -26,6 +26,45 @@ shift
 VLESS_URLS=("$@")
 COUNT=${#VLESS_URLS[@]}
 
+WEB_PATH="/var/www/$DOMAIN"
+EXISTING_JSON=$(find "$WEB_PATH" -maxdepth 1 -type f -name '*.json' 2>/dev/null | head -n 1)
+
+MODE="reinstall"
+KEEP_SUB=false
+
+if [ -n "$EXISTING_JSON" ]; then
+    echo -e "${YEL}Обнаружен существующий JSON подписки в $WEB_PATH: $(basename "$EXISTING_JSON")${NC}"
+    echo -e "  ${GRN}1)${NC} Обновить (по умолчанию) — обновить JSON-подписку и Caddyfile, сохранив текущую ссылку и сайт маскировки"
+    echo -e "  ${YEL}2)${NC} Переустановить — полная переустановка пакетов, сайта маскировки и генерация новой ссылки подписки"
+    read -rp "Выберите действие [1/2] (по умолчанию: 1): " action_choice
+    case "$action_choice" in
+        ""|1|update|Обновить|обновить|u|U)
+            MODE="update"
+            KEEP_SUB=true
+            echo -e "${GRN}▶ Выбран режим обновления.${NC}"
+            ;;
+        2|reinstall|Переустановить|переустановить|r|R)
+            MODE="reinstall"
+            KEEP_SUB=false
+            echo -e "${YEL}▶ Выбран режим полной переустановки.${NC}"
+            ;;
+        *)
+            echo -e "${RED}❌ Неверный выбор.${NC}"
+            exit 1
+            ;;
+    esac
+fi
+
+if [ "$MODE" = "update" ]; then
+    for cmd in caddy jq qrencode openssl; do
+        if ! command -v "$cmd" >/dev/null 2>&1; then
+            echo -e "${YEL}⚠️ Не найдена утилита $cmd, выполняем установку зависимостей...${NC}"
+            MODE="reinstall"
+            break
+        fi
+    done
+fi
+
 urldecode() {
     printf '%b' "${1//%/\\x}"
 }
@@ -33,6 +72,15 @@ urldecode() {
 urlencode() {
     jq -rn --arg x "$1" '$x|@uri'
 }
+
+# Расчёт лимита памяти Go для Caddy (используется в override.conf и итоговом выводе)
+TOTAL_RAM_MB=$(free -m | awk '/^Mem:/ {print $2}')
+BY_RESERVE=$(( TOTAL_RAM_MB - 220 ))
+BY_PERCENT=$(( TOTAL_RAM_MB * 80 / 100 ))
+
+CADDY_MEM_MB=$BY_RESERVE
+[ "$BY_PERCENT" -lt "$CADDY_MEM_MB" ] && CADDY_MEM_MB=$BY_PERCENT
+[ "$CADDY_MEM_MB" -lt 256 ] && CADDY_MEM_MB=256
 
 # 16 вариантов реалистичных ответов enterprise-авторизации
 AUTH_VARIANTS=(
@@ -57,33 +105,34 @@ RAND_AUTH=${AUTH_VARIANTS[$RANDOM % ${#AUTH_VARIANTS[@]}]}
 AUTH_CODE=$(echo "$RAND_AUTH" | cut -d'|' -f1)
 AUTH_MSG=$(echo "$RAND_AUTH" | cut -d'|' -f2)
 
-# Лимиты файловых дескрипторов (PAM + Systemd) и ограничение Journald
-cat <<EOF > /etc/security/limits.d/99-caddy-bridge.conf
+if [ "$MODE" = "reinstall" ]; then
+    # Лимиты файловых дескрипторов (PAM + Systemd) и ограничение Journald
+    cat <<EOF > /etc/security/limits.d/99-caddy-bridge.conf
 *       soft    nofile  1048576
 *       hard    nofile  1048576
 root    soft    nofile  1048576
 root    hard    nofile  1048576
 EOF
 
-mkdir -p /etc/systemd/system.conf.d
-cat <<EOF > /etc/systemd/system.conf.d/99-limits.conf
+    mkdir -p /etc/systemd/system.conf.d
+    cat <<EOF > /etc/systemd/system.conf.d/99-limits.conf
 [Manager]
 DefaultLimitNOFILE=1048576
 DefaultLimitNPROC=512000
 EOF
-systemctl daemon-reexec
+    systemctl daemon-reexec
 
-mkdir -p /etc/systemd/journald.conf.d
-cat <<EOF > /etc/systemd/journald.conf.d/99-limit.conf
+    mkdir -p /etc/systemd/journald.conf.d
+    cat <<EOF > /etc/systemd/journald.conf.d/99-limit.conf
 [Journal]
 Storage=volatile
 RuntimeMaxUse=20M
 EOF
-systemctl restart systemd-journald
-rm -rf /var/log/journal/*
+    systemctl restart systemd-journald
+    rm -rf /var/log/journal/*
 
-# Оптимизация сети (BBR, буферы, очереди и пул портов)
-cat <<EOF > /etc/sysctl.d/99-caddy-bridge.conf
+    # Оптимизация сети (BBR, буферы, очереди и пул портов)
+    cat <<EOF > /etc/sysctl.d/99-caddy-bridge.conf
 net.core.default_qdisc=fq
 net.ipv4.tcp_congestion_control=bbr
 net.ipv4.tcp_mtu_probing=1
@@ -100,86 +149,93 @@ net.ipv4.tcp_tw_reuse=1
 net.ipv4.tcp_fin_timeout=15
 fs.file-max=2097152
 EOF
-sysctl --system >/dev/null 2>&1
+    sysctl --system >/dev/null 2>&1
 
-# Остановка конфликтующих веб-серверов перед установкой
-for srv in nginx apache2; do
-    if systemctl is-active --quiet $srv 2>/dev/null; then
-        echo -e "${YEL}Останавливаем и отключаем $srv...${NC}"
-        systemctl stop $srv 2>/dev/null
-        systemctl disable $srv 2>/dev/null
-    fi
-done
+    # Остановка конфликтующих веб-серверов перед установкой
+    for srv in nginx apache2; do
+        if systemctl is-active --quiet $srv 2>/dev/null; then
+            echo -e "${YEL}Останавливаем и отключаем $srv...${NC}"
+            systemctl stop $srv 2>/dev/null
+            systemctl disable $srv 2>/dev/null
+        fi
+    done
 
-# Установка Caddy и системных зависимостей (включая qrencode для консоли)
-echo -e "${YEL}Установка Caddy и утилит...${NC}"
-apt-get update && apt-get install -y debian-keyring debian-archive-keyring apt-transport-https \
-    curl gnupg2 jq dnsutils openssl socat cron psmisc qrencode
+    # Установка Caddy и системных зависимостей (включая qrencode для консоли)
+    echo -e "${YEL}Установка Caddy и утилит...${NC}"
+    apt-get update && apt-get install -y debian-keyring debian-archive-keyring apt-transport-https \
+        curl gnupg2 jq dnsutils openssl socat cron psmisc qrencode
 
-TMP_CADDY_KEY=$(mktemp)
-curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' -o "$TMP_CADDY_KEY" && \
-    gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg "$TMP_CADDY_KEY" || \
-    { rm -f "$TMP_CADDY_KEY"; echo -e "${RED}❌ Ошибка загрузки GPG-ключа Caddy!${NC}"; exit 1; }
-rm -f "$TMP_CADDY_KEY"
+    TMP_CADDY_KEY=$(mktemp)
+    curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' -o "$TMP_CADDY_KEY" && \
+        gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg "$TMP_CADDY_KEY" || \
+        { rm -f "$TMP_CADDY_KEY"; echo -e "${RED}❌ Ошибка загрузки GPG-ключа Caddy!${NC}"; exit 1; }
+    rm -f "$TMP_CADDY_KEY"
 
-curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list || \
-    { echo -e "${RED}❌ Ошибка добавления репозитория Caddy!${NC}"; exit 1; }
+    curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list || \
+        { echo -e "${RED}❌ Ошибка добавления репозитория Caddy!${NC}"; exit 1; }
 
-chmod 644 /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
+    chmod 644 /usr/share/keyrings/caddy-stable-archive-keyring.gpg /etc/apt/sources.list.d/caddy-stable.list
 
-apt-get update
-apt-get install -y caddy || { echo -e "${RED}❌ Ошибка установки Caddy!${NC}"; exit 1; }
+    apt-get update
+    apt-get install -y caddy || { echo -e "${RED}❌ Ошибка установки Caddy!${NC}"; exit 1; }
 
-# Drop-in для автоперезапуска Caddy, лимита сокетов и ограничения памяти Go
-# Оставляем резерв ~220 МБ под ОС и буферы ядра, но не более 80% от всей RAM
-TOTAL_RAM_MB=$(free -m | awk '/^Mem:/ {print $2}')
-BY_RESERVE=$(( TOTAL_RAM_MB - 220 ))
-BY_PERCENT=$(( TOTAL_RAM_MB * 80 / 100 ))
-
-CADDY_MEM_MB=$BY_RESERVE
-[ "$BY_PERCENT" -lt "$CADDY_MEM_MB" ] && CADDY_MEM_MB=$BY_PERCENT
-[ "$CADDY_MEM_MB" -lt 256 ] && CADDY_MEM_MB=256
-
-mkdir -p /etc/systemd/system/caddy.service.d
-cat <<EOF > /etc/systemd/system/caddy.service.d/override.conf
+    # Drop-in для автоперезапуска Caddy, лимита сокетов и ограничения памяти Go
+    mkdir -p /etc/systemd/system/caddy.service.d
+    cat <<EOF > /etc/systemd/system/caddy.service.d/override.conf
 [Service]
 Restart=on-failure
 RestartSec=3
 LimitNOFILE=1048576
 Environment="GOMEMLIMIT=${CADDY_MEM_MB}MiB"
 EOF
-systemctl daemon-reload
+    systemctl daemon-reload
 
-systemctl enable --now cron
+    systemctl enable --now cron
 
-# Проверка IP и A-записи
-LOCAL_IP=$(hostname -I | awk '{print $1}')
-DNS_IP=$(dig +short "$DOMAIN" | grep '^[0-9]' | head -n 1)
+    # Проверка IP и A-записи
+    LOCAL_IP=$(hostname -I | awk '{print $1}')
+    DNS_IP=$(dig +short "$DOMAIN" | grep '^[0-9]' | head -n 1)
 
-if [ -n "$DNS_IP" ] && [ "$LOCAL_IP" != "$DNS_IP" ]; then
-    echo -e "${RED}⚠️ Внимание: IP сервера ($LOCAL_IP) не совпадает с DNS A-записью $DOMAIN ($DNS_IP).${NC}"
-    read -p "Продолжить выпуск сертификата? (y/N): " choice
-    [[ "$choice" =~ ^[Yy]$ ]] || exit 1
+    if [ -n "$DNS_IP" ] && [ "$LOCAL_IP" != "$DNS_IP" ]; then
+        echo -e "${RED}⚠️ Внимание: IP сервера ($LOCAL_IP) не совпадает с DNS A-записью $DOMAIN ($DNS_IP).${NC}"
+        read -rp "Продолжить выпуск сертификата? (y/N): " choice
+        [[ "$choice" =~ ^[Yy]$ ]] || exit 1
+    fi
 fi
 
-WEB_PATH="/var/www/$DOMAIN"
 mkdir -p "$WEB_PATH"
-# Удаляем любые старые HTML-файлы ради безопасности
-rm -f "$WEB_PATH"/*.html 2>/dev/null
 
-echo -e "${YEL}Подготовка сайта маскировки...${NC}"
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH" 2>/dev/null || {
-    cat <<EOF > "$WEB_PATH/index.html"
+if [ "$KEEP_SUB" = true ]; then
+    existing_filename=$(basename "$EXISTING_JSON")
+    path_subpage="${existing_filename%.json}"
+    rm -f "$WEB_PATH"/*.json 2>/dev/null
+    if [ ! -f "$WEB_PATH/index.html" ]; then
+        echo -e "${YEL}Файл index.html не найден, создаём заглушку...${NC}"
+        cat <<EOF > "$WEB_PATH/index.html"
 <!DOCTYPE html><html><head><title>Under Construction</title></head>
 <body style="font-family:sans-serif;text-align:center;padding:50px;">
 <h1>Service is temporarily under maintenance</h1>
 <p>Please check back later.</p></body></html>
 EOF
-}
+    fi
+else
+    # Удаляем любые старые HTML-файлы ради безопасности
+    rm -f "$WEB_PATH"/*.html 2>/dev/null
 
-# Удаление старых файлов подписок и генерация нового уникального пути
-rm -f "$WEB_PATH"/*.json 2>/dev/null
-path_subpage=$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 20)
+    echo -e "${YEL}Подготовка сайта маскировки...${NC}"
+    bash -c "$(curl -fsSL https://raw.githubusercontent.com/xVRVx/autoXRAY/main/test/gen_page3.sh)" -- "$WEB_PATH" 2>/dev/null || {
+        cat <<EOF > "$WEB_PATH/index.html"
+<!DOCTYPE html><html><head><title>Under Construction</title></head>
+<body style="font-family:sans-serif;text-align:center;padding:50px;">
+<h1>Service is temporarily under maintenance</h1>
+<p>Please check back later.</p></body></html>
+EOF
+    }
+
+    # Удаление старых файлов подписок и генерация нового уникального пути
+    rm -f "$WEB_PATH"/*.json 2>/dev/null
+    path_subpage=$(openssl rand -base64 15 | tr -dc 'A-Za-z0-9' | head -c 20)
+fi
 
 print_client_config() {
   local PROXY_OUTBOUND="$1"
@@ -385,15 +441,13 @@ EOF
 
     OUT_TLS_XHTTP=$(cat <<EOF
     {
-      "mux": { "concurrency": -1, "enabled": false },
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
-        "vnext":[{
-          "address": "$DOMAIN",
-          "port": 443,
-          "users":[{ "id": "${node_uuid}", "encryption": "none" }]
-        }]
+        "address": "$DOMAIN",
+        "port": 443,
+        "id": "${node_uuid}",
+        "encryption": "none"
       },
       "streamSettings": {
         "network": "xhttp",
@@ -415,15 +469,13 @@ EOF
 
     OUT_DIRECT_EU=$(cat <<EOF
     {
-      "mux": { "concurrency": -1, "enabled": false },
       "tag": "proxy",
       "protocol": "vless",
       "settings": {
-        "vnext":[{
-          "address": "${node_addr}",
-          "port": ${node_port},
-          "users":[{ "id": "${node_uuid}", "encryption": "none" }]
-        }]
+        "address": "${node_addr}",
+        "port": ${node_port},
+        "id": "${node_uuid}",
+        "encryption": "none"
       },
       "streamSettings": {
         "network": "xhttp",
@@ -531,7 +583,7 @@ caddy validate --config "$CADDYFILE" || { echo -e "${RED}❌ Ошибка в Cad
 systemctl restart caddy
 systemctl enable caddy
 
-echo -e "${YEL}⏳ Ожидание выпуска TLS-сертификата от Caddy...${NC}"
+echo -e "${YEL}⏳ Ожидание проверки TLS-сертификата от Caddy...${NC}"
 
 CERT_READY=false
 for i in {1..20}; do
@@ -545,9 +597,9 @@ done
 echo ""
 
 if [ "$CERT_READY" = true ]; then
-    echo -e "${GRN}✅ Сертификат успешно получен и проверен!${NC}"
+    echo -e "${GRN}✅ Сертификат успешно проверен!${NC}"
 else
-    echo -e "${RED}❌ Не удалось получить сертификат вовремя!${NC}"
+    echo -e "${RED}❌ Не удалось получить/проверить сертификат вовремя!${NC}"
     echo -e "${YEL}Лог Caddy по выпуску сертификата:${NC}"
     journalctl -u caddy --no-pager -n 25 | grep -iE 'tls|certificate|error|acme'
     exit 1
